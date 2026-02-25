@@ -1,0 +1,70 @@
+(function(){ "use strict";
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const safe=(x)=>x==null?"":String(x);
+function parseGoalsList(s){const out=[];const txt=safe(s).trim();if(!txt)return out;const parts=txt.split(/[,;]+/).map(x=>x.trim()).filter(Boolean);
+for(const p of parts){let m=p.match(/^(.+?)\s*\((\d+)\)\s*$/);if(m){out.push({name:m[1].trim(),goals:parseInt(m[2],10)});continue;}
+m=p.match(/^(.+?)\s*[-:]\s*(\d+)\s*$/);if(m){out.push({name:m[1].trim(),goals:parseInt(m[2],10)});continue;}
+out.push({name:p,goals:1});}return out;}
+function computeTopScorers(matches){const map=new Map();const add=(n,g)=>{n=safe(n).trim();if(!n)return;map.set(n,(map.get(n)||0)+(Number.isFinite(g)?g:1));};
+for(const m of matches){for(const it of parseGoalsList(m.scorersTeam1))add(it.name,it.goals);for(const it of parseGoalsList(m.scorersTeam2))add(it.name,it.goals);}
+return Array.from(map.entries()).map(([name,goals])=>({name,goals})).sort((a,b)=>b.goals-a.goals||a.name.localeCompare(b.name,"ar"));}
+function norm(m){return{code:safe(m.code).trim(),group:safe(m.group).trim().toUpperCase(),round:safe(m.round).trim(),date:safe(m.date).trim(),time:safe(m.time).trim(),
+team1:safe(m.team1).trim(),team2:safe(m.team2).trim(),score1:(m.score1===0||m.score1)?Number(m.score1):null,score2:(m.score2===0||m.score2)?Number(m.score2):null,
+referee1:safe(m.referee1).trim(),referee2:safe(m.referee2).trim(),commentator:safe(m.commentator).trim(),playerOfMatch:safe(m.playerOfMatch).trim(),
+scorersTeam1:safe(m.scorersTeam1).trim(),scorersTeam2:safe(m.scorersTeam2).trim()};}
+const played=(m)=>Number.isFinite(m.score1)&&Number.isFinite(m.score2);
+const dkey=(m)=>((m.date||"9999-12-31")+" "+(m.time||"99:99"));
+function standings(matches,g){const teams=new Map();const ensure=(n)=>{if(!n)return; if(!teams.has(n))teams.set(n,{team:n,p:0,w:0,d:0,l:0,gf:0,ga:0,gd:0,pts:0});};
+for(const m0 of matches.filter(x=>safe(x.group).toUpperCase()===g)){const m=norm(m0);ensure(m.team1);ensure(m.team2); if(!played(m))continue;
+const a=teams.get(m.team1),b=teams.get(m.team2);a.p++;b.p++;a.gf+=m.score1;a.ga+=m.score2;b.gf+=m.score2;b.ga+=m.score1;
+if(m.score1>m.score2){a.w++;b.l++;a.pts+=3;}else if(m.score1<m.score2){b.w++;a.l++;b.pts+=3;}else{a.d++;b.d++;a.pts++;b.pts++;}}
+for(const t of teams.values())t.gd=t.gf-t.ga;
+return Array.from(teams.values()).sort((x,y)=>(y.pts-x.pts)||(y.gd-x.gd)||(y.gf-x.gf)||x.team.localeCompare(y.team,"ar"));}
+function param(n){return new URL(location.href).searchParams.get(n);}
+function initSwipe(){const wrap=$(".swipe");if(!wrap)return;const track=$(".swipe-track",wrap);if(!track)return;const pages=$$(".swipe-page",track);if(pages.length<2)return;
+let idx=0;const set=(n)=>{idx=Math.max(0,Math.min(pages.length-1,n));track.style.transform=`translateX(${idx*-100}%)`;const tabs=$$(".tabs button");tabs.forEach((b,i)=>b.classList.toggle("active",i===idx));};
+$$(".tabs button").forEach((b,i)=>b.addEventListener("click",()=>set(i)));
+let sx=0,dx=0,drag=false;wrap.addEventListener("touchstart",(e)=>{if(!e.touches?.[0])return;drag=true;sx=e.touches[0].clientX;dx=0;},{passive:true});
+wrap.addEventListener("touchmove",(e)=>{if(!drag||!e.touches?.[0])return;dx=e.touches[0].clientX-sx;},{passive:true});
+wrap.addEventListener("touchend",()=>{if(!drag)return;drag=false;const th=45;if(dx>th)set(idx-1);else if(dx<-th)set(idx+1);});
+set(0);}
+function renderHome(data){$("#tTitle").textContent=data.tournamentTitle||"بطولة";$("#tSub").textContent=data.tournamentSubtitle||"";
+const matches=(data.matches||[]).map(norm);const latest=matches.slice().sort((a,b)=>dkey(b).localeCompare(dkey(a))).slice(0,10);
+const tb=$("#latestBody");tb.innerHTML="";for(const m of latest){const tr=document.createElement("tr");
+tr.innerHTML=`<td class="center">${safe(m.code)}</td><td class="center">${safe(m.group)}</td><td>${safe(m.dateLabel||m.date)}</td><td>${safe(m.time)}</td><td>${safe(m.team1)}</td>
+<td class="center">${played(m)?`${m.score1} - ${m.score2}`:"—"}</td><td>${safe(m.team2)}</td><td class="center"><a class="pill" href="match.html?code=${encodeURIComponent(m.code)}">تفاصيل</a></td>`;
+tb.appendChild(tr);}$("#latestCount").textContent=String(latest.length);
+const scorers=(data.topScorers&&data.topScorers.length)?data.topScorers:computeTopScorers(matches);
+const sb=$("#scorersBody");sb.innerHTML="";for(const s of scorers.slice(0,10)){const tr=document.createElement("tr");tr.innerHTML=`<td>${safe(s.name)}</td><td class="center">${safe(s.goals)}</td>`;sb.appendChild(tr);}
+$("#scorersCount").textContent=String(Math.min(10,scorers.length));}
+function renderGroup(data,g){$("#groupTitle").textContent=`المجموعة ${g}`;const matches=(data.matches||[]).map(norm);
+const st=standings(matches,g);const sb=$("#standingsBody");sb.innerHTML="";st.forEach((t,i)=>{const tr=document.createElement("tr");
+tr.innerHTML=`<td class="center">${i+1}</td><td>${t.team}</td><td class="center">${t.p}</td><td class="center">${t.w}</td><td class="center">${t.d}</td><td class="center">${t.l}</td>
+<td class="center">${t.gf}</td><td class="center">${t.ga}</td><td class="center">${t.gd}</td><td class="center">${t.pts}</td>`;sb.appendChild(tr);});
+$("#standingsCount").textContent=String(st.length);
+const gm=matches.filter(m=>m.group===g).sort((a,b)=>dkey(a).localeCompare(dkey(b)));
+const mb=$("#groupMatchesBody");mb.innerHTML="";for(const m of gm){const tr=document.createElement("tr");
+tr.innerHTML=`<td class="center">${safe(m.code)}</td><td class="center">${safe(m.round)}</td><td>${safe(m.dateLabel||m.date)}</td><td>${safe(m.time)}</td><td>${safe(m.team1)}</td>
+<td class="center">${played(m)?`${m.score1} - ${m.score2}`:"—"}</td><td>${safe(m.team2)}</td><td class="center"><a class="pill" href="match.html?code=${encodeURIComponent(m.code)}">تفاصيل</a></td>`;
+mb.appendChild(tr);}$("#matchesCount").textContent=String(gm.length);initSwipe();}
+function renderMatch(data,code){const matches=(data.matches||[]).map(norm);const m=matches.find(x=>x.code===code);
+if(!m){$("#matchTitle").textContent="لم يتم العثور على المباراة";$("#matchMeta").textContent="";$("#matchBox").innerHTML=`<div class="note">تأكد من الكود أو أضف المباراة في assets/js/data.js</div>`;return;}
+$("#matchTitle").textContent=`${m.team1} × ${m.team2}`;$("#matchMeta").textContent=`الكود: ${m.code} — المجموعة: ${m.group} — الدور: ${m.round} — ${(m.dateLabel||m.date)} ${m.time}`;
+const pills=`<span class="pill ${played(m)?"ok":"danger"}">${played(m)?"تمت المباراة":"لم تُلعب بعد"}</span><span class="pill">النتيجة: ${played(m)?`${m.score1} - ${m.score2}`:"—"}</span>`;
+$("#matchBox").innerHTML=`<div class="card-grid">
+<div class="small-card"><div class="k">الفريق 1</div><div class="v">${m.team1}</div></div>
+<div class="small-card"><div class="k">الفريق 2</div><div class="v">${m.team2}</div></div>
+<div class="small-card"><div class="k">التاريخ/الوقت</div><div class="v">${(m.dateLabel||m.date)} — ${m.time}</div></div>
+<div class="small-card"><div class="k">المجموعة/الدور</div><div class="v">${m.group} — ${m.round}</div></div></div>
+<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${pills}</div>
+<div class="section" style="margin-top:12px"><div class="section-header"><div class="section-title">تفاصيل إضافية</div><div class="badge">i</div></div>
+<div style="padding:14px"><div class="muted" style="line-height:1.9">
+<div><b>الحكم 1:</b> ${m.referee1||"—"}</div><div><b>الحكم 2:</b> ${m.referee2||"—"}</div><div><b>المعلق:</b> ${m.commentator||"—"}</div>
+<div><b>أفضل لاعب:</b> ${m.playerOfMatch||"—"}</div><div><b>هدافو الفريق 1:</b> ${m.scorersTeam1||"—"}</div><div><b>هدافو الفريق 2:</b> ${m.scorersTeam2||"—"}</div>
+</div></div></div>`;}
+function boot(){const data=(window.MBZ&&window.MBZ.DATA)?window.MBZ.DATA:{matches:[]};const page=(location.pathname.split("/").pop()||"index.html").toLowerCase();
+if(page===""||page==="index.html"){renderHome(data);return;}
+if(page==="group.html"){const g=(param("g")||"A").toUpperCase();renderGroup(data,g);return;}
+if(page==="match.html"){renderMatch(data,safe(param("code")).trim());return;}}
+document.addEventListener("DOMContentLoaded",boot);
+})();

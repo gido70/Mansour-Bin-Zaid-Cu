@@ -1,0 +1,109 @@
+/*!
+ * MBZ Cup 2026 — Local CSV Loader
+ * Reads ./data/matches.csv (same GitHub Pages site) and feeds window.MBZ.DATA.matches
+ * Keep design unchanged; only data pipeline changed.
+ */
+(function () {
+  "use strict";
+
+  window.MBZ = window.MBZ || {};
+  window.MBZ.DATA = window.MBZ.DATA || {};
+  window.MBZ.DATA.matches = window.MBZ.DATA.matches || [];
+
+  const CSV_PATH = "data/matches.csv";
+  const AUTO_REFRESH_MS = 0; // set e.g. 60000 to refresh every minute
+
+  function safe(s){ return (s===null || s===undefined) ? "" : String(s); }
+
+  function splitCSVLine(line){
+    // minimal CSV parser supporting quotes
+    const out=[]; let cur=""; let inQ=false;
+    for(let i=0;i<line.length;i++){
+      const ch=line[i];
+      if(inQ){
+        if(ch === '"'){
+          if(line[i+1] === '"'){ cur+='"'; i++; }
+          else { inQ=false; }
+        } else cur+=ch;
+      } else {
+        if(ch === '"'){ inQ=true; }
+        else if(ch === ','){ out.push(cur); cur=""; }
+        else cur+=ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+
+  function parseCSV(text){
+    const lines = text.replace(/\r\n/g,"\n").replace(/\r/g,"\n").split("\n").filter(l=>l.trim()!=="");
+    if(!lines.length) return [];
+    const headers = splitCSVLine(lines[0]).map(h=>safe(h).trim());
+    const rows=[];
+    for(let i=1;i<lines.length;i++){
+      const cols = splitCSVLine(lines[i]);
+      const row={};
+      headers.forEach((h,idx)=> row[h]= safe(cols[idx] ?? "").trim());
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  function toNum(s){
+    const n = Number(String(s).trim());
+    return Number.isFinite(n) ? n : "";
+  }
+
+  function normalizeRow(r){
+    return {
+      code: safe(r.match_code).trim(),
+      group: safe(r.group).trim().toUpperCase(),
+      round: safe(r.round).trim(),
+      date: safe(r.date).trim(),          // MUST be YYYY-MM-DD for correct sorting
+      dateLabel: safe(r.date_ar).trim(),  // pretty Arabic (optional)
+      time: safe(r.time).trim(),
+      team1: safe(r.team1).trim(),
+      team2: safe(r.team2).trim(),
+      score1: toNum(r.score1),
+      score2: toNum(r.score2),
+      referee1: safe(r.referee1).trim(),
+      referee2: safe(r.referee2).trim(),
+      commentator: safe(r.commentator).trim(),
+      playerOfMatch: safe(r.player_of_match).trim(),
+      scorersTeam1: safe(r.scorers_team1).trim(), // مثال: "ياسين ادو عزيز (1), لاعب آخر (2)"
+      scorersTeam2: safe(r.scorers_team2).trim(),
+      varTeam1: toNum(r.var1),
+      varTeam2: toNum(r.var2),
+    };
+  }
+
+  async function load(){
+    try{
+      const res = await fetch(CSV_PATH, { cache: "no-store" });
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      const rows = parseCSV(text);
+      const matches = rows.map(normalizeRow).filter(m => m.code || m.team1 || m.team2);
+      window.MBZ.DATA.matches = matches;
+
+      // notify UI
+      document.dispatchEvent(new CustomEvent("mbz:data", { detail: { matches } }));
+      if(typeof window.renderAll === "function") window.renderAll();
+      if(typeof window.init === "function") window.init();
+    }catch(err){
+      console.error("Failed to load local CSV:", err);
+      const el=document.getElementById("loadError");
+      if(el){
+        el.classList.remove("hidden");
+        el.textContent = "تعذر تحميل ملف المباريات (matches.csv). تأكد أنه موجود في مجلد data داخل المشروع.";
+      }
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", function(){
+    load();
+    if(AUTO_REFRESH_MS && AUTO_REFRESH_MS>0){
+      setInterval(load, AUTO_REFRESH_MS);
+    }
+  });
+})();
